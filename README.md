@@ -11,6 +11,12 @@ Phase 1 is stand-alone: no Fabric. Fabric storage and the "build from specs" mod
 5. The template rows are sent to the n8n **Pre-QC (API)** workflow. PASS and HUMAN REVIEW → `template.csv`; FLAG → `rejects.csv`. If QC is unavailable, rows are never marked PASS: you get `template_unchecked.csv` instead.
 6. `qc_report.csv` (per-check results) and `everything.csv` (all rows, all Datamoon fields, status per row) are always produced.
 
+## How a file is enriched
+- **Small files (under `FILES_API_MIN_ROWS`, default 300):** one lookup per row. Email, then phone, then LinkedIn (`/enrichment/lookup`, one record per call).
+- **Big files:** the whole file goes to Datamoon's batch Files API. The app waits (it polls every `FILES_API_POLL_SEC`), downloads the result, and then runs the same matching, template and QC steps. Datamoon keeps results for 48 hours, so a file must be collected within that window.
+- If the app restarts during a big job, it picks the job up again and does not upload the file twice.
+- Credits are charged by Datamoon per record. Check your balance before large runs.
+
 ## Deploy on Railway
 1. New service from GitHub repo `ProgressiveMediaGroup360/DataMoon-Enrich` (the Dockerfile is used).
 2. Add a **volume** mounted at `/data` (keeps results and the 90-day cache across deploys).
@@ -28,6 +34,7 @@ Secret URL path, row cap, upload size cap, hourly job limits (global and per IP)
 `python3 -m pytest -q tests`
 
 ## Phase 2 (not used yet)
+Nothing below is used by the app yet.
 `fabric/` (tables, notebooks, pipeline), `core/spec_query.py`, `core/jobio.py`.
 
 ## Known unknowns

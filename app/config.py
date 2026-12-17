@@ -37,6 +37,10 @@ class Settings:
         self.linkedin_params = os.environ.get("DATAMOON_LINKEDIN_PARAMS", "linkedin_url,linkedin,linkedinUrl,url")
         # The raw Datamoon record contains modelled personal data (income, credit, devices, ...): off by default.
         self.include_raw_json = os.environ.get("INCLUDE_RAW_JSON", "0").strip().lower() in ("1", "true", "yes", "on")
+        # Files over this many rows go through Datamoon's batch Files API (0 = never).
+        self.files_api_min_rows = _int("FILES_API_MIN_ROWS", 300)
+        self.files_poll_sec = _int("FILES_API_POLL_SEC", 30)
+        self.files_max_wait_min = _int("FILES_API_MAX_WAIT_MIN", 720)    # results are kept for 48 hours
         self.workers = _int("WORKERS", 2)
 
     def problems(self):

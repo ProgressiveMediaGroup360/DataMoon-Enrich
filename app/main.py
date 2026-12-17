@@ -46,6 +46,10 @@ def state():
         _state.update(store=store, cache=EnrichmentCache(settings.data_dir),
                       pool=ThreadPoolExecutor(max_workers=max(1, settings.workers)))
         for job_id in list(store.running_jobs()):   # threads die with a restart: don't leave jobs spinning
+            if store.exists(job_id, "datamoon/file.json"):
+                # the file is already with Datamoon: pick it up again, without uploading it twice
+                _state["pool"].submit(worker.run_job, job_id, settings, store, _state["cache"])
+                continue
             worker._status(store, job_id, "failed", "error", 0, "The service restarted during this job. Please upload the file again.")
         store.cleanup(settings.retention_days)
     return _state
