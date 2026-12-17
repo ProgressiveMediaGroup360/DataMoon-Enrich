@@ -30,6 +30,30 @@ class DatamoonClient:
         self._sleep = sleep
         self.last_remaining = None
 
+    def lookup_linkedin(self, linkedin_url: str) -> dict:
+        """LinkedIn lookup via the combined endpoint (documented Dec 2026):
+        POST /enrichment/lookup with records=[{"linkedin": url}]. Returns the same shape as call():
+        identities holds the matched person's fields as one dict, or is empty when there is no match.
+        402 = out of credits, 422 = bad request, 503 = lookup unavailable."""
+        body = {"api_key": self._key, "records": [{"id": "1", "linkedin": linkedin_url}]}
+        try:
+            r = self.session.post(f"{self.base_url}/enrichment/lookup", json=body, timeout=self.timeout)
+        except requests.RequestException as e:
+            return _result(0, False, [], None, None, f"network: {type(e).__name__}")
+        remaining = _int(r.headers.get("x-ratelimit-remaining"))
+        try:
+            data = r.json()
+        except ValueError:
+            return _result(r.status_code, False, [], remaining, None, "non-JSON response")
+        if r.status_code != 200 or not data.get("success", False):
+            msg = str(data.get("message") or data.get("reason") or data.get("error") or f"HTTP {r.status_code}")
+            return _result(r.status_code, False, [], remaining, None, msg[:200])
+        results = data.get("results") or []
+        first = results[0] if results else {}
+        fields = first.get("fields") or {}
+        identities = [fields] if first.get("matched") and isinstance(fields, dict) and fields else []
+        return _result(200, True, identities, remaining, None, "")
+
     def call(self, endpoint: str, payload: dict) -> dict:
         """POST one lookup. Returns {status, ok, identities, remaining, limit, error}."""
         body = {"api_key": self._key, **payload}

@@ -33,34 +33,23 @@ def is_recent(last_enriched_at: Optional[datetime], now: datetime, min_age_days:
 
 
 class LinkedInLookup:
-    """Lookup by LinkedIn URL. NOT in Datamoon's published API, so it is tried on a best-effort basis:
-    the endpoint and the parameter name are configurable, a 422 makes us try the next parameter name,
-    and a 404/405 (or every name rejected) switches the lookup off for the rest of the job."""
+    """Lookup by LinkedIn profile URL through Datamoon's combined enrichment endpoint.
+    Stops the whole job's LinkedIn lookups when Datamoon says the endpoint is unavailable (404/405/503)
+    or the account is out of credits (402), so no further requests are sent. Rows are then left as they are."""
 
-    def __init__(self, endpoint="GetDataByLinkedin", params=("linkedin_url", "linkedin", "linkedinUrl", "url")):
-        self.endpoint = endpoint
-        self.params = list(params)
+    def __init__(self, endpoint="enrichment/lookup", params=()):
+        self.endpoint = endpoint          # kept for the plan/log label; the call itself is client.lookup_linkedin
+        self.params = list(params)        # unused now; kept so existing configuration does not break
         self.disabled_reason = ""
-        self.working_param = ""
 
     def call(self, client, url: str) -> dict:
         if self.disabled_reason:
-            return {"status": 404, "ok": False, "identities": [], "remaining": None, "limit": None,
+            return {"status": 503, "ok": False, "identities": [], "remaining": None, "limit": None,
                     "error": self.disabled_reason}
-        candidates = [self.working_param] if self.working_param else self.params
-        res = None
-        for param in candidates:
-            res = client.call(self.endpoint, {param: url})
-            if res["status"] in (404, 405):
-                self.disabled_reason = f"Datamoon has no LinkedIn lookup at '{self.endpoint}' (HTTP {res['status']})"
-                res["error"] = self.disabled_reason
-                return res
-            if res["status"] == 422:
-                continue                      # wrong parameter name: try the next one
-            self.working_param = param
-            return res
-        self.disabled_reason = f"Datamoon rejected every LinkedIn parameter name tried ({', '.join(candidates)}): {res['error']}"
-        res["error"] = self.disabled_reason
+        res = client.lookup_linkedin(url)
+        if res["status"] in (402, 404, 405, 503):
+            self.disabled_reason = f"LinkedIn lookup stopped (HTTP {res['status']}): {res['error']}"
+            res["error"] = self.disabled_reason
         return res
 
 

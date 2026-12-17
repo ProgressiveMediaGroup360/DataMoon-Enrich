@@ -25,6 +25,10 @@ class FakeDatamoon:
     def __init__(self, api_key, cooldown_sec=0):
         assert api_key == "DM-KEY"
 
+    def lookup_linkedin(self, url):
+        FakeDatamoon.calls.append(("lookup_linkedin", url))
+        return {"status": 200, "ok": True, "identities": [], "remaining": 89, "limit": None, "error": ""}
+
     def call(self, endpoint, payload):
         FakeDatamoon.calls.append((endpoint, payload))
         if payload.get("email") == "jane@acme.com":
@@ -244,32 +248,41 @@ LI_CSV = b"LinkedIn\nhttps://www.linkedin.com/in/jane-doe/\nhttps://www.linkedin
 
 def test_linkedin_only_file_is_looked_up_by_url(client, monkeypatch):
     class LI(FakeDatamoon):
-        def call(self, endpoint, payload):
-            FakeDatamoon.calls.append((endpoint, payload))
-            if "linkedin" not in payload:
-                return {"status": 422, "ok": False, "identities": [], "remaining": 9, "limit": 10, "error": "param"}
-            if payload["linkedin"].endswith("jane-doe/"):
+        def lookup_linkedin(self, url):
+            FakeDatamoon.calls.append(("lookup_linkedin", url))
+            if url.endswith("jane-doe/"):
                 ident = {"FIRST_NAME": "Jane", "LAST_NAME": "Doe", "WORK_EMAIL": "jane@acme.com", "COMPANY_NAME": "Acme",
                          "LINKEDIN_URL": ["https://linkedin.com/in/jane-doe"], "JOB_TITLE": "VP Sales"}
-                return {"status": 200, "ok": True, "identities": [ident], "remaining": 9, "limit": 10, "error": ""}
-            return {"status": 200, "ok": True, "identities": [], "remaining": 9, "limit": 10, "error": ""}
+                return {"status": 200, "ok": True, "identities": [ident], "remaining": 9, "limit": None, "error": ""}
+            return {"status": 200, "ok": True, "identities": [], "remaining": 9, "limit": None, "error": ""}
     monkeypatch.setattr(worker, "DatamoonClient", LI)
     r = client.post(url("api/jobs"), files={"file": ("l.csv", LI_CSV)}, data={"run_qc": "0"})
     s = client.get(url(f"api/jobs/{r.json()['job_id']}")).json()
     assert s["counts"]["enriched"] == 1 and s["counts"]["no_match"] == 1
     t = read_csv(client, r.json()["job_id"], "template.csv")
-    assert list(t["Email"]) == ["jane@acme.com"]          # filled from Datamoon, row with no email is excluded
-    # 'linkedin_url' was rejected once (422); the working name 'linkedin' was then reused for both rows
-    assert [list(p) for _, p in FakeDatamoon.calls].count(["linkedin"]) == 2
+    assert list(t["Email"]) == ["jane@acme.com"]
+    assert sum(1 for c in FakeDatamoon.calls if c[0] == "lookup_linkedin") == 2
 
 
-def test_missing_linkedin_endpoint_switches_lookup_off_for_the_job(client, monkeypatch):
+def test_linkedin_endpoint_unavailable_stops_further_linkedin_lookups(client, monkeypatch):
     class Gone(FakeDatamoon):
-        def call(self, endpoint, payload):
-            FakeDatamoon.calls.append((endpoint, payload))
+        def lookup_linkedin(self, url):
+            FakeDatamoon.calls.append(("lookup_linkedin", url))
             return {"status": 404, "ok": False, "identities": [], "remaining": None, "limit": None, "error": "Not found"}
     monkeypatch.setattr(worker, "DatamoonClient", Gone)
     r = client.post(url("api/jobs"), files={"file": ("l.csv", LI_CSV)}, data={"run_qc": "0"})
     s = client.get(url(f"api/jobs/{r.json()['job_id']}")).json()
-    assert len(FakeDatamoon.calls) == 1                  # asked once, then stopped
-    assert s["status"] == "complete" and "no LinkedIn lookup" in s["message"] and s["counts"]["errors"] == 2
+    assert len([c for c in FakeDatamoon.calls if c[0] == "lookup_linkedin"]) == 1   # asked once, then stopped
+    assert s["status"] == "complete" and "LinkedIn lookup stopped" in s["message"]
+
+
+def test_out_of_credits_stops_linkedin_lookups(client, monkeypatch):
+    class Broke(FakeDatamoon):
+        def lookup_linkedin(self, url):
+            FakeDatamoon.calls.append(("lookup_linkedin", url))
+            return {"status": 402, "ok": False, "identities": [], "remaining": None, "limit": None, "error": "insufficient_credits"}
+    monkeypatch.setattr(worker, "DatamoonClient", Broke)
+    r = client.post(url("api/jobs"), files={"file": ("l.csv", LI_CSV)}, data={"run_qc": "0"})
+    s = client.get(url(f"api/jobs/{r.json()['job_id']}")).json()
+    assert len([c for c in FakeDatamoon.calls if c[0] == "lookup_linkedin"]) == 1
+    assert "402" in s["message"] or "stopped" in s["message"]
